@@ -2,7 +2,7 @@ import * as store from './store.js';
 import { analyze, toMono } from './analysis.js';
 import { TRACKS, render as renderDemo, wav, SR } from './demo.js';
 import { buildRide, pickRandom, RES, DIFF } from './workout.js';
-import { Engine, LANE_WIDTH } from './engine.js';
+import { Engine, BANDS } from './engine.js';
 import { Renderer, COLORS } from './render.js';
 import { Sensor } from './sensor.js';
 
@@ -15,7 +15,7 @@ const txt = (s, v) => { const n = typeof s === 'string' ? $(s) : s; if (n.textCo
 
 const sensor = new Sensor();
 let songs = [], rides = [], state, picking = false, busy = false, wantRide = null;
-const DEFAULT = { who: 0, minutes: 20, difficulty: 'medium', set: [], profiles: [{ id: 1, name: 'Rider 1', comfy: 80, sprint: 110 }, { id: 2, name: 'Rider 2', comfy: 80, sprint: 110 }] };
+const DEFAULT = { who: 0, minutes: 20, difficulty: 'medium', set: [], profiles: [{ id: 1, name: 'Rider 1', sprint: 110 }, { id: 2, name: 'Rider 2', sprint: 110 }] };
 const save = () => store.put('kv', 'state', state).catch(() => {});
 const me = () => state.profiles[state.who];
 const byId = id => songs.find(s => s.id === id);
@@ -32,7 +32,7 @@ function draw() {
   $('#profiles').replaceChildren(...state.profiles.map((p, i) => {
     const e = el('button', { className: 'edit', ariaLabel: `Edit ${p.name}`, onclick: () => editProfile(p) }); e.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 17.2V20h2.8L17.6 9.2l-2.8-2.8zM19.7 7.1a1 1 0 0 0 0-1.4l-1.4-1.4a1 1 0 0 0-1.4 0l-1.1 1.1 2.8 2.8z"/></svg>';
     return el('div', { className: 'profile' + (i === state.who ? ' on' : ''), style: `--c:${i ? COLORS[3] : COLORS[0]}` },
-      el('button', { onclick: () => { state.who = i; save(); draw(); }, ariaPressed: i === state.who }, el('b', {}, p.name), el('span', {}, `${p.comfy} to ${p.sprint} rpm`)), e);
+      el('button', { onclick: () => { state.who = i; save(); draw(); }, ariaPressed: i === state.who }, el('b', {}, p.name), el('span', {}, `Sprints at ${p.sprint} rpm`)), e);
   }));
   $('#lengths').replaceChildren(...[20, 30, 45].map(m => el('button', { ariaPressed: m === state.minutes, onclick: () => { state.minutes = m; save(); draw(); } }, `${m} min`)));
   $('#diffs').replaceChildren(...Object.entries(DIFF).map(([k, d]) => el('button', { ariaPressed: k === state.difficulty, onclick: () => { state.difficulty = k; save(); draw(); } }, d.label)));
@@ -66,9 +66,9 @@ const ask = (title, body, yes, fn) => dialog(el('h2', {}, title), el('p', { clas
 function editProfile(p) {
   const name = el('input', { type: 'text', value: p.name, maxLength: 18 });
   const slider = (label, key, min, max) => { const out = el('b', { className: 'num' }, `${p[key]} rpm`), i = el('input', { type: 'range', min, max, value: p[key], oninput: () => txt(out, `${i.value} rpm`) }); return [el('label', {}, `${label} `, out, i), i]; };
-  const [a, comfy] = slider('Comfortable cadence', 'comfy', 68, 92), [b, sprint] = slider('Sprint cadence', 'sprint', 95, 125);
-  dialog(el('h2', {}, 'Edit rider'), el('label', {}, 'Name', name), a, b, el('p', { className: 'note' }, 'With the sensor connected, each warm-up fine-tunes the comfortable cadence.'),
-    el('div', { className: 'stack' }, el('button', { className: 'btn accent', onclick: () => { p.name = name.value.trim() || p.name; p.comfy = +comfy.value; p.sprint = +sprint.value; save(); $('#dlg').close(); draw(); } }, 'Save rider'), el('button', { className: 'btn', onclick: () => $('#dlg').close() }, 'Cancel')));
+  const [b, sprint] = slider('Sprint cadence', 'sprint', 95, 125);
+  dialog(el('h2', {}, 'Edit rider'), el('label', {}, 'Name', name), b,
+    el('div', { className: 'stack' }, el('button', { className: 'btn accent', onclick: () => { p.name = name.value.trim() || p.name; p.sprint = +sprint.value; save(); $('#dlg').close(); draw(); } }, 'Save rider'), el('button', { className: 'btn', onclick: () => $('#dlg').close() }, 'Cancel')));
 }
 function sensorDialog(err = '') {
   const live = el('b', { className: 'num', style: 'font-size:64px;line-height:1.1;display:block' }, '0'), go = all => async () => { try { await sensor.connect(all); sensorDialog(); } catch (e) { sensorDialog(e.name === 'NotFoundError' ? 'No sensor chosen. Spin the pedals to wake it, then try again.' : e.message); } };
@@ -144,7 +144,7 @@ async function start() {
   g.rival = boardFor(ride.key)[0]; if (sensor.mode === 'sim') sensor.sim = +$('#sim').value;
   audio.src = URL.createObjectURL(new Blob([wav(new Float32Array(800))], { type: 'audio/wav' })); audio.play().catch(() => { });
   $('#menu').classList.add('hide'); $('#results').classList.add('hide'); $('#game').classList.remove('hide'); $('#over').classList.add('hide'); $('#simBox').classList.toggle('hide', !g.practice);
-  $('#cue').classList.remove('on'); R ??= new Renderer($('#road')); R.resize(); wake(); requestAnimationFrame(frame);
+  $('#cue').classList.remove('on'); R ??= new Renderer($('#road')); R.resize(); R.jersey = state.who ? COLORS[3] : COLORS[0]; wake(); requestAnimationFrame(frame);
   await playSong(0);
 }
 async function playSong(i) {
@@ -177,8 +177,8 @@ function announce(s, was) {
   cue(NAMES[s.type][0], down ? `Ease off to ${RES[s.res].toLowerCase()} resistance` : up ? `Set ${RES[s.res].toLowerCase()} resistance` : NAMES[s.type][1], c, 3000);
 }
 function autopilot(E, dt) { // a pretend rider, for testing only
-  const s = E.sec, t = E.t; let want = E.comfy; if (s?.sprint && t < s.sprint.t1) want = E.sprint + 3; else if (s?.lanes.length) { const l = (s.lanes.find(l => t + .8 < l.t1) ?? s.lanes.at(-1)).lane; want = E.laneRange(l)[0] + LANE_WIDTH / 2; }
-  sensor.sim += Math.max(-14 * dt, Math.min(14 * dt, want - sensor.sim)); $('#sim').value = sensor.sim;
+  const s = E.sec, t = E.t; let want = 70; if (s?.sprint && t < s.sprint.t1) want = E.sprint + 3; else if (s?.lanes.length) { const l = (s.lanes.find(l => t + .8 < l.t1) ?? s.lanes.at(-1)).lane; want = BANDS[l][0] + 7; }
+  sensor.sim += Math.max(-12 * dt, Math.min(12 * dt, want - sensor.sim)); $('#sim').value = sensor.sim;
 }
 function frame(now) {
   const g = G; if (!g) return; requestAnimationFrame(frame);
@@ -192,7 +192,6 @@ function frame(now) {
       if (e.type === 'hit') { R.burst(e.note.lane); if (e.up) beep([880, 1175], 'triangle', .12, .06); }
       if (e.type === 'broken') { R.burst(2, true); beep([523, 659, 784, 1047], 'square', .12, .07); cue('Smashed it!', '+1,000 bonus', '#ffe14d', 2000); }
       if (e.type === 'section') announce(e.sec, e.was);
-      if (e.type === 'calibrated' && !g.practice) { g.profile.comfy = e.comfy; save(); }
     }
     // resistance warning before a change
     const own = E.song.sections[E.xi + 1], n = own ?? g.ride.songs[E.si + 1]?.sections[0], until = (own ? own.t0 : E.song.duration) - t; if (n && until < 6 && g.warned !== E.xi && E.xi >= 0) { g.warned = E.xi; if (n.res > E.sec.res) { beep([440, 440]); cue('Add resistance', `${RES[n.res]} in a few seconds${n.stand ? '. Get ready to stand' : ''}`, '#ffe14d', 3500); } }
@@ -202,7 +201,7 @@ function frame(now) {
     if (cad > 20) g.moved = true; g.zero = cad < 5 && g.moved ? g.zero + dt : 0;
     if (sensor.mode === 'ble' && sensor.state === 'lost') pause('Sensor lost', 'Trying to reconnect. Keep pedalling to wake it.', true);
     else if (g.zero > 4) pause('Paused', 'Start pedalling to carry on.', true);
-  } else if (g.mode === 'pause' && g.auto && cad > 25 && now - g.pausedAt > 800 && !(sensor.mode === 'ble' && !sensor.connected)) { g.auto = false; resume(); }
+  } else if (g.mode === 'pause' && g.auto && cad > 20 && now - g.pausedAt > 800 && !(sensor.mode === 'ble' && !sensor.connected)) { g.auto = false; resume(); }
   if (now > g.cueUntil) $('#cue').classList.remove('on');
   R.draw(E, cad, dt); hud(g, cad);
 }
@@ -212,7 +211,7 @@ function hud(g, cad) {
   const rv = g.rival && g.rival.timeline[Math.floor(E.rideTime / 5)]; if (rv != null) { const d = Math.round(E.score) - rv; txt('#ghost', `${d >= 0 ? '+' : '−'}${Math.abs(d).toLocaleString()} vs ${nameOf(g.rival)}`); } else txt('#ghost', '');
   txt('#cad', Math.round(cad));
   let label = 'Target', range = ''; const L = s.lanes.find(l => t < l.t1) ?? s.lanes.at(-1);
-  if (s.sprint && t < s.sprint.t1) { label = t < s.sprint.t0 ? `Sprint in ${Math.ceil(s.sprint.t0 - t)}` : 'Sprint'; range = `${E.sprint}+`; } else if (L) range = E.laneRange(L.lane).map(Math.round).join('–'); else range = s.type === 'settle' ? 'Your pace' : 'Easy spin';
+  if (s.sprint && t < s.sprint.t1) { label = t < s.sprint.t0 ? `Sprint in ${Math.ceil(s.sprint.t0 - t)}` : 'Sprint'; range = `${E.sprint}+`; } else if (L) range = L.lane === 4 ? '100+' : BANDS[L.lane].join('–'); else range = s.type === 'settle' ? 'Your pace' : 'Easy spin';
   txt('#tLabel', label); txt('#tRange', range); $('#tRange').style.color = L ? COLORS[L.lane] : '#fff';
   txt('#resName', RES[s.res]); $('#pips').style.setProperty('--c', COLORS[[0, 1, 3, 4][s.res]]); [...$('#pips').children].forEach((p, i) => p.classList.toggle('on', i <= s.res));
   $('#stand').classList.toggle('on', s.stand && performance.now() > g.cueUntil); if (s.stand) txt('#stand span', `${Math.ceil(s.t1 - t)}s`);

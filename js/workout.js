@@ -2,10 +2,11 @@
 export const RES = ['Easy', 'Medium', 'Heavy', 'Max'];
 export const GRACE = 4;          // seconds to turn the knob / settle before anything is scored
 export const LANES = 5;
+export const SHIFT = 3.5;        // seconds to reach a new lane before its beats count
 export const DIFF = {
-  easy:   { label: 'Easy',   hardAt: .72, gap: 130, budget: 40, seg: 11, step: 1, sprint: 12, maxEvery: 4 },
-  medium: { label: 'Medium', hardAt: .56, gap: 95,  budget: 65, seg: 8,  step: 1, sprint: 16, maxEvery: 3 },
-  hard:   { label: 'Hard',   hardAt: .42, gap: 65,  budget: 95, seg: 6,  step: 2, sprint: 20, maxEvery: 2 },
+  easy:   { label: 'Easy',   hardAt: .72, gap: 130, budget: 40, seg: 26, top: 3, sprint: 12, maxEvery: 4 },
+  medium: { label: 'Medium', hardAt: .56, gap: 95,  budget: 65, seg: 20, top: 4, sprint: 16, maxEvery: 3 },
+  hard:   { label: 'Hard',   hardAt: .42, gap: 65,  budget: 95, seg: 14, top: 4, sprint: 20, maxEvery: 2 },
 };
 export function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
@@ -68,25 +69,28 @@ export function buildRide(songs, difficulty, seed) {
       s.lanes = [];
       if (s.type === 'settle' || s.type === 'breaker') return;
       const late = start + s.t0 > total - cool;
-      const range = s.res === 3 ? [0, 0] : s.res === 2 ? [0, 1] : s.type === 'recover' ? [1, 2] : late ? [0, 2] : start + s.t0 < warm ? [1, 3] : [1, 4];
-      let t = s.t0; lane = Math.min(range[1], Math.max(range[0], lane));
+      // 100+ is only for beats, never on Easy, and never held for long
+      const range = s.res === 3 ? [0, 0] : s.res === 2 ? [1, 2] : s.type === 'recover' ? [1, 2] : late || start + s.t0 < warm ? [1, 3] : s.type === 'beats' ? [2, D.top] : [1, 3];
+      let t = s.t0; const kept = Math.min(range[1], Math.max(range[0], lane));
+      // each section picks its own lane, sometimes carrying the last one on, and never jumps more than two
+      const from0 = []; for (let l = range[0]; l <= range[1]; l++) if (l !== lane && Math.abs(l - lane) <= 2) from0.push(l);
+      lane = kept === lane && r() < .3 || !from0.length ? kept : from0[Math.floor(r() * from0.length)];
       while (t < s.t1 - .01) {
-        let e = s.type === 'stream' ? s.t1 : an.beats.find(b => b >= t + D.seg) ?? s.t1; if (s.t1 - e < D.seg * .6) e = s.t1;
+        let e = s.type === 'stream' ? s.t1 : an.beats.find(b => b >= t + (lane === 4 ? 14 : D.seg)) ?? s.t1; if (s.t1 - e < (lane === 4 ? 6 : D.seg * .6)) e = s.t1;
         s.lanes.push({ t0: t, t1: e, lane });
-        const from = t + (t === s.t0 ? GRACE : 2), to = Math.min(e - .05, an.duration - 1);
+        const from = t + (t === s.t0 ? GRACE : SHIFT), to = Math.min(e - .05, an.duration - 1);
         if (s.type === 'stream') s.stream = { t0: from, t1: to };
         else an.beats.forEach((b, i) => { if (b >= from && b < to && i % stride === 0) notes.push({ t: b, lane, s: si }); });
-        t = e;
-        const opts = []; for (let l = range[0]; l <= range[1]; l++) if (l !== lane && Math.abs(l - lane) <= D.step) opts.push(l);
+        t = e; if (t >= s.t1 - .01) break;
+        const opts = []; for (let l = range[0]; l <= range[1]; l++) if (l !== lane && Math.abs(l - lane) <= 1) opts.push(l);
         if (opts.length) lane = opts[Math.floor(r() * opts.length)];
       }
-      if (s.type === 'stream') { const opts = [0, 1, 2, 3, 4].filter(l => l >= range[0] && l <= range[1] && l !== lane); lane = opts[Math.floor(r() * opts.length)] ?? lane; }
     });
     out.push({ id: song.id, name: song.name, start, duration: song.duration, bpm: an.bpm, beats: an.beats, sections, notes });
     start += song.duration;
   }
   let maxBase = 0;
   for (const s of out) { maxBase += s.notes.length * PTS.note; for (const x of s.sections) { if (x.stream) maxBase += (x.stream.t1 - x.stream.t0) * PTS.stream; if (x.sprint) maxBase += PTS.breaker; } }
-  return { songs: out, total, difficulty, seed, maxBase, key: [difficulty, seed, ...songs.map(s => s.id)].join('|') };
+  return { songs: out, total, difficulty, seed, maxBase, key: ['v2', difficulty, seed, ...songs.map(s => s.id)].join('|') };
 }
 export const PTS = { note: 100, stream: 200, breaker: 3000 };

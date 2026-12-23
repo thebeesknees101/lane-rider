@@ -3,7 +3,7 @@ const SERVICE = 0x1816, MEASURE = 0x2A5B;
 
 // Turns the sensor's "total turns + time of last turn" messages into rpm.
 export class CrankDecoder {
-  constructor() { this.last = null; this.rpm = 0; this.at = 0; }
+  constructor() { this.last = null; this.rpm = 0; this.at = 0; this.lead = 0; }
   push(view, now) {
     const flags = view.getUint8(0); if (!(flags & 2)) return null; // no crank data: sensor is in speed mode
     const o = 1 + (flags & 1 ? 6 : 0), revs = view.getUint16(o, true), time = view.getUint16(o + 2, true), p = this.last;
@@ -13,14 +13,18 @@ export class CrankDecoder {
     if (dr && dt) {
       const rpm = dr * 60 * 1024 / dt; this.last = { revs, time };
       // after a long stop the 64-second clock may have wrapped, so ignore that first reading
-      if (rpm < 200 && now - this.at < 30000) this.rpm = rpm;
+      if (rpm < 200 && now - this.at < 30000) {
+        // each reading is an average of the last second or so, so lean the way the cadence is already moving
+        const d = rpm - this.rpm; this.lead = this.rpm > 0 && Math.abs(d) > 2.5 ? Math.max(-10, Math.min(10, d * .7)) : 0; this.rpm = rpm;
+      }
       this.at = now;
     }
     return this.rpm;
   }
   read(now) { // sensors go quiet when you stop, so let the number fall
-    const s = (now - this.at) / 1000; if (s > 3.5) return this.rpm = 0;
-    return s > 2 ? Math.min(this.rpm, 60 / (s - 1)) : this.rpm;
+    const s = (now - this.at) / 1000; if (s >= 4) { this.lead = 0; return this.rpm = 0; }
+    const v = Math.max(0, this.rpm + this.lead * Math.max(0, 1 - Math.max(0, s - 1) / 1.5));
+    return s > 1.1 ? Math.min(v, 60 / (s - 1.1)) : v;
   }
 }
 

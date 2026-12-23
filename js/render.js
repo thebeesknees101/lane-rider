@@ -6,7 +6,7 @@ const still = matchMedia('(prefers-reduced-motion: reduce)');
 
 export class Renderer {
   constructor(canvas) {
-    this.c = canvas; this.g = canvas.getContext('2d'); this.parts = []; this.x = 2.5; this.spin = 0; this.flash = 0;
+    this.c = canvas; this.g = canvas.getContext('2d'); this.parts = []; this.x = 2.5; this.spin = 0; this.flash = 0; this.stand = this.crouch = this.lean = 0; this.jersey = COLORS[0];
     this.stars = Array.from({ length: 60 }, (_, i) => [Math.abs(Math.sin(i * 12.9898) * 43758.5453) % 1, Math.abs(Math.sin(i * 78.233) * 12543.123) % 1, .4 + (i % 5) / 5]);
     this.glow = COLORS.concat('#ffffff', '#ffe14d').map(col => { const s = document.createElement('canvas'); s.width = s.height = 64; const g = s.getContext('2d'), r = g.createRadialGradient(32, 32, 2, 32, 32, 32); r.addColorStop(0, col); r.addColorStop(.35, col + '88'); r.addColorStop(1, col + '00'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); return s; });
     this.resize(); new ResizeObserver(() => this.resize()).observe(canvas);
@@ -27,6 +27,37 @@ export class Renderer {
     g.globalAlpha = alpha; g.fillStyle = fill; g.beginPath(); g.moveTo(this.px(l0, pa), this.y(pa)); g.lineTo(this.px(l1, pa), this.y(pa)); g.lineTo(this.px(l1, pb), this.y(pb)); g.lineTo(this.px(l0, pb), this.y(pb)); g.fill(); g.globalAlpha = 1;
   }
   burst(lane, big) { if (still.matches) return; for (let i = 0; i < (big ? 40 : 7); i++) this.parts.push({ x: this.px(lane + .5, 1), y: this.by, vx: (Math.random() - .5) * (big ? 700 : 260), vy: -Math.random() * (big ? 700 : 300) - 60, l: 1, c: big ? i % 5 : lane }); if (big) this.flash = 1; }
+
+  // Neon cyclist seen from behind. Measurements are in fractions of u, upwards from the road.
+  cyclist(cur) {
+    const g = this.g, u = this.half * 2 / LANES * 1.4, X = this.px(this.x, 1), Y = this.by + u * .06, col = COLORS[cur], jersey = this.jersey;
+    const { stand, crouch, spin } = this, mix = (sit, up, low) => sit + (up - sit) * stand + (low - sit) * crouch, rock = Math.sin(spin) * stand;
+    if (crouch > .02) for (const [o, c, wd] of [[-.2, '#ffe14d', .05], [0, col, .12], [.2, '#ff45a6', .05]]) this.quad(this.x + o - wd, this.x + o + wd, -.45, .02, c, crouch * .75); // light trails
+    g.globalCompositeOperation = 'lighter'; const r = u * .8; g.drawImage(this.glow[cur], X - r, Y - u * .55 - r, r * 2, r * 2); g.globalCompositeOperation = 'source-over';
+    g.save(); g.translate(X, Y); g.scale(u, u); g.rotate(this.lean); g.lineCap = g.lineJoin = 'round';
+    const dark = '#140b2e', line = (pts, w, c) => { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke(); };
+    const limb = (pts, w, c) => { line(pts, w, c); line(pts, w - .035, dark); };
+    const hipX = rock * .05, hip = -mix(.72, .9, .74), shX = rock * .07, sh = -mix(1.08, 1.27, .97), bar = -.76, tilt = -rock * .09; // the bike rocks under a standing rider
+    const B = (x, y) => [x * Math.cos(tilt) - y * Math.sin(tilt), x * Math.sin(tilt) + y * Math.cos(tilt)];
+    // handlebars, arms, head
+    line([B(-.25, bar), B(.25, bar)], .045, col);
+    for (const d of [-1, 1]) limb([[shX + d * .15, sh + .05], [shX + d * mix(.27, .24, .3), (sh + bar) / 2 + .04], B(d * .23, bar)], .09, jersey);
+    const hy = sh - mix(.1, .12, .02); g.fillStyle = dark; g.strokeStyle = '#fff'; g.lineWidth = .028; g.beginPath(); g.ellipse(shX, hy, .092, .112, 0, 0, 7); g.fill(); g.stroke(); line([[shX, hy - .085], [shX, hy + .06]], .03, jersey);
+    // frame and jersey
+    line([B(0, -.66), B(0, -.3)], .035, col);
+    g.fillStyle = dark; g.strokeStyle = jersey; g.lineWidth = .03; g.beginPath(); g.moveTo(hipX - .1, hip + .02); g.quadraticCurveTo((hipX + shX) / 2 - .11, (hip + sh) / 2, shX - .175, sh + .05); g.quadraticCurveTo(shX, sh - .07, shX + .175, sh + .05); g.quadraticCurveTo((hipX + shX) / 2 + .11, (hip + sh) / 2, hipX + .1, hip + .02); g.closePath(); g.fill(); g.globalAlpha = .28; g.fillStyle = jersey; g.fill(); g.globalAlpha = 1; g.stroke();
+    line([[shX - .09, sh + .13], [(shX + hipX) / 2, sh + .2], [shX + .09, sh + .13]], .03, '#fff');
+    // legs turn at the real cadence, half a turn apart
+    for (const d of [-1, 1]) {
+      const a = spin + (d > 0 ? Math.PI : 0), up = Math.sin(a), foot = B(d * .125, -.27 + up * -.135), knee = [d * (.15 + .035 * (up + 1) / 2) + hipX * .5, (hip + foot[1]) / 2 - .05 - .035 * up];
+      limb([[hipX + d * .065, hip + .03], knee, foot], .1, '#fff'); line([[foot[0] - .035, foot[1] + .02], [foot[0] + .035, foot[1] + .02]], .06, jersey);
+    }
+    // saddle and rear wheel, nearest to us
+    line([B(-.055, -.665), B(.055, -.665)], .05, '#fff');
+    const [wx, wy] = B(0, -.25); g.fillStyle = dark; g.strokeStyle = '#fff'; g.lineWidth = .05; g.beginPath(); g.ellipse(wx, wy, .05, .235, tilt, 0, 7); g.fill(); g.stroke(); g.strokeStyle = col; g.lineWidth = .024; g.beginPath(); g.ellipse(wx, wy, .05, .235, tilt, 0, 7); g.stroke();
+    g.fillStyle = '#ff3355'; g.beginPath(); g.arc(...B(0, -.57), .03, 0, 7); g.fill();
+    g.restore();
+  }
 
   draw(E, cad, dt) {
     const g = this.g, { w, h, hy } = this, S = E.song; if (!S || !w) return; const t = E.t;
@@ -62,14 +93,11 @@ export class Renderer {
     g.globalCompositeOperation = 'source-over';
     for (let k = E.ni; k < S.notes.length; k++) { const nt = S.notes[k]; if (nt.t - t > AHEAD) break; const p = this.p(nt.t - t), r = this.half / LANES * p * .3; g.fillStyle = '#fff'; g.beginPath(); g.ellipse(this.px(nt.lane + .5, p), this.y(p) - r * .4, r, r * .8, 0, 0, 7); g.fill(); }
     g.fillStyle = this.haze; g.fillRect(0, hy, w, (this.by - hy) * .3);
-    // rider: a neon wheel that turns at your real cadence
-    this.x += (Math.max(.35, Math.min(LANES - .35, E.pos(cad))) - this.x) * Math.min(1, dt * 7); this.spin += cad / 60 * 2 * Math.PI * dt;
-    const X = this.px(this.x, 1), r = this.half / LANES * .72, Y = this.by - r * .85, col = COLORS[cur];
-    g.globalCompositeOperation = 'lighter'; const gr = r * 2.1; g.drawImage(this.glow[cur], X - gr, Y - gr, gr * 2, gr * 2); g.globalCompositeOperation = 'source-over';
-    g.fillStyle = '#0a0719'; g.beginPath(); g.ellipse(X, Y, r * .8, r, 0, 0, 7); g.fill();
-    g.strokeStyle = '#fff'; g.lineWidth = r * .17; g.stroke(); g.strokeStyle = col; g.lineWidth = r * .1; g.beginPath(); g.ellipse(X, Y, r * .62, r * .78, 0, 0, 7); g.stroke();
-    g.lineWidth = r * .07; for (let i = 0; i < 5; i++) { const a = this.spin + i * Math.PI * .4; g.beginPath(); g.moveTo(X, Y); g.lineTo(X + Math.cos(a) * r * .6, Y + Math.sin(a) * r * .76); g.stroke(); }
-    g.fillStyle = '#fff'; g.beginPath(); g.arc(X, Y, r * .14, 0, 7); g.fill();
+    const was = this.x; this.x += (Math.max(.45, Math.min(LANES - .5, E.pos(cad))) - this.x) * Math.min(1, dt * 16); this.spin += cad / 60 * 2 * Math.PI * dt;
+    const ease = (k, to, rate) => { this[k] += (to - this[k]) * Math.min(1, dt * rate); return this[k]; }, sp = E.sec?.sprint;
+    ease('stand', E.sec?.stand ? 1 : 0, 5); ease('crouch', sp && t >= sp.t0 && t < sp.t1 ? 1 : 0, 6);
+    if (dt > 0) ease('lean', Math.max(-.3, Math.min(.3, (this.x - was) / dt * .12)), 8);
+    this.cyclist(cur);
     g.globalCompositeOperation = 'lighter'; this.parts = this.parts.filter(q => (q.l -= dt * 1.8) > 0);
     for (const q of this.parts) { q.x += q.vx * dt; q.y += q.vy * dt; q.vy += 900 * dt; g.globalAlpha = q.l; g.drawImage(this.glow[q.c], q.x - 9, q.y - 9, 18, 18); }
     if (this.flash > 0) { this.flash -= dt * 2.5; g.globalAlpha = Math.max(0, this.flash) * .3; g.fillStyle = '#ff45a6'; g.fillRect(0, 0, w, h); }
