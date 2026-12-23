@@ -5,6 +5,7 @@ import { buildRide, pickRandom, RES, DIFF } from './workout.js';
 import { Engine, BANDS } from './engine.js';
 import { Renderer, COLORS } from './render.js';
 import { Sensor } from './sensor.js';
+import { measureDelay } from './delay.js';
 
 const $ = s => document.querySelector(s), Q = new URLSearchParams(location.search);
 const AUTO = Q.has('auto'), SPEED = Math.min(8, +Q.get('speed') || 1); // test helpers: ?auto=1&speed=4
@@ -15,7 +16,7 @@ const txt = (s, v) => { const n = typeof s === 'string' ? $(s) : s; if (n.textCo
 
 const sensor = new Sensor();
 let songs = [], rides = [], state, picking = false, busy = false, wantRide = null;
-const DEFAULT = { who: 0, minutes: 20, difficulty: 'medium', set: [], profiles: [{ id: 1, name: 'Rider 1', sprint: 110 }, { id: 2, name: 'Rider 2', sprint: 110 }] };
+const DEFAULT = { delay: 3.5, who: 0, minutes: 20, difficulty: 'medium', set: [], profiles: [{ id: 1, name: 'Rider 1', sprint: 110 }, { id: 2, name: 'Rider 2', sprint: 110 }] };
 const save = () => store.put('kv', 'state', state).catch(() => {});
 const me = () => state.profiles[state.who];
 const byId = id => songs.find(s => s.id === id);
@@ -75,11 +76,27 @@ function sensorDialog(err = '') {
   const rate = el('p', { className: 'note num' }), btns = el('div', { className: 'stack' });
   if (sensor.connected) btns.append(el('button', { className: 'btn', onclick: () => { sensor.useSim(); sensorDialog(); } }, 'Disconnect'));
   else if (sensor.supported) btns.append(el('button', { className: 'btn accent', onclick: go(false) }, 'Find my sensor'), el('button', { className: 'btn', onclick: go(true) }, 'Show all Bluetooth devices'));
+  if (sensor.connected) btns.prepend(el('button', { className: 'btn accent', onclick: delayTest }, 'Test the delay'));
   btns.append(el('button', { className: 'btn', onclick: () => $('#dlg').close() }, 'Done'));
-  dialog(el('h2', {}, 'Cadence sensor'), sensor.connected ? el('div', {}, live, el('p', { className: 'note' }, sensor.msg || `rpm from ${sensor.name}. Pedal to check it.`), rate) :
+  dialog(el('h2', {}, 'Cadence sensor'), sensor.connected ? el('div', {}, live, el('p', { className: 'note' }, sensor.msg || `rpm from ${sensor.name}. Pedal to check it.`), rate, el('p', { className: 'note' }, `The game allows for a ${state.delay.toFixed(1)} second delay.`)) :
     el('p', { className: 'note' }, sensor.supported ? 'Spin the pedals to wake the sensor. Close any other app that is using it. Until it’s connected, rides use a practice slider.' : 'This browser can’t use Bluetooth sensors. Open this page in Bluefy to connect. You can still ride with the practice slider.'),
     err ? el('p', { className: 'note bad' }, err) : null, btns);
   const loop = () => { if (!live.isConnected || !$('#dlg').open) return; txt(live, Math.round(sensor.cadence())); txt(rate, sensor.dec.rpm > 0 ? `New reading about every ${sensor.dec.every.toFixed(1)} seconds` : ''); setTimeout(loop, 200); }; loop();
+}
+
+async function delayTest() {
+  const big = el('b', { style: 'font-size:52px;line-height:1.05;display:block;margin-top:14px' }), num = el('p', { className: 'note num' }), say = (t, n) => { txt(big, t); txt(num, n); };
+  const d = dialog(el('h2', {}, 'Test the delay'), el('p', { className: 'note' }, 'Pedal steadily at an easy pace. When it says GO, speed up a lot and hold it.'), big, num, el('div', { className: 'stack' }, el('button', { className: 'btn', onclick: () => sensorDialog() }, 'Cancel')));
+  const W = ms => new Promise(r => setTimeout(r, ms)), live = () => d.open && big.isConnected && sensor.connected;
+  try { ac ??= new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); } catch { }
+  let last = []; say('Steady…', '');
+  while (live()) { last.push(sensor.dec.rpm); last = last.slice(-40); const lo = Math.min(...last), hi = Math.max(...last); say('Steady…', `${Math.round(sensor.cadence())} rpm${sensor.cadence() > 90 ? '. Slow down a little first' : ''}`); if (last.length === 40 && lo > 35 && hi < 90 && hi - lo < 8) break; await W(100); }
+  await W(800 + Math.random() * 1800); if (!live()) return;
+  const base = last.reduce((a, b) => a + b) / last.length, t0 = performance.now(), log = []; beep([784, 1047], 'square', .16);
+  while (live()) { const s = (performance.now() - t0) / 1000; if (s > 9) break; log.push([s, sensor.cadence()]); say('GO! Faster', `${Math.round(sensor.cadence())} rpm. Hold it for ${Math.ceil(9 - s)}`); await W(50); }
+  if (!live()) return; const got = measureDelay(base, log), again = el('button', { className: 'btn', onclick: delayTest }, 'Test again'), done = el('button', { className: 'btn accent', onclick: () => sensorDialog() }, 'Done');
+  if (got) { state.delay = got; save(); }
+  dialog(el('h2', {}, got ? `${got.toFixed(1)} second delay` : 'That didn’t work'), el('p', { className: 'note' }, got ? 'Saved. The game will now tell you to change pace that much earlier.' : 'Your cadence needs to go up by about 20 rpm or more and stay there. The old setting is unchanged.'), el('p', { className: 'note num' }, `New reading about every ${sensor.dec.every.toFixed(1)} seconds`), el('div', { className: 'stack' }, got ? done : again, got ? again : done));
 }
 
 /* ---------- songs ---------- */
@@ -140,7 +157,7 @@ async function start() {
   const ride = buildRide(state.set.map(byId), state.difficulty, seed);
   // unlock sound inside the tap, which iPhone and iPad require
   try { ac ??= new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); } catch { }
-  const g = G = { ride, E: new Engine(ride, me()), profile: me(), mode: 'load', url: null, next: null, last: performance.now(), zero: 0, practice: sensor.mode === 'sim', cueUntil: 0, moved: false };
+  const g = G = { ride, E: new Engine(ride, { ...me(), delay: sensor.mode === 'sim' ? 1.5 : state.delay }), profile: me(), mode: 'load', url: null, next: null, last: performance.now(), zero: 0, practice: sensor.mode === 'sim', cueUntil: 0, moved: false };
   g.rival = boardFor(ride.key)[0]; if (sensor.mode === 'sim') sensor.sim = +$('#sim').value;
   audio.src = URL.createObjectURL(new Blob([wav(new Float32Array(800))], { type: 'audio/wav' })); audio.play().catch(() => { });
   $('#menu').classList.add('hide'); $('#results').classList.add('hide'); $('#game').classList.remove('hide'); $('#over').classList.add('hide'); $('#simBox').classList.toggle('hide', !g.practice);
@@ -151,7 +168,7 @@ async function playSong(i) {
   const g = G; g.mode = 'load';
   try {
     const url = g.next?.i === i ? await g.next.url : await loadSong(i); if (G !== g) return URL.revokeObjectURL(url);
-    if (g.url) URL.revokeObjectURL(g.url); g.url = url; g.next = null; g.E.startSong(i); audio.src = url; audio.playbackRate = SPEED; g.clock = 0; g.warned = -1; g.told = -9;
+    if (g.url) URL.revokeObjectURL(g.url); g.url = url; g.next = null; g.E.startSong(i); audio.src = url; audio.playbackRate = SPEED; g.clock = 0; g.warned = -1; g.told = null;
     if (g.hold) { g.hold = false; g.mode = 'play'; return pause('Paused', 'Take your time.'); }
     g.mode = 'play'; await resume();
   } catch (e) { if (G === g) { pause('Can’t play this song', e.message); } }
@@ -195,9 +212,10 @@ function frame(now) {
       if (e.type === 'section') announce(e.sec, e.was);
     }
     // resistance warning before a change
-    const own = E.song.sections[E.xi + 1], n = own ?? g.ride.songs[E.si + 1]?.sections[0], until = (own ? own.t0 : E.song.duration) - t; if (n && until < 6 && g.warned !== E.xi && E.xi >= 0) { g.warned = E.xi; if (n.res > E.sec.res) { beep([440, 440]); cue('Add resistance', `${RES[n.res]} in a few seconds${n.stand ? '. Get ready to stand' : ''}`, '#ffe14d', 3500); } }
-    // tell riders about a new lane early, because the sensor needs time to catch up
-    const c = E.coming(4); if (c && c.lane != null && !c.first && Math.abs(c.at - (g.told ?? -9)) > .5) { g.told = c.at; if (n?.res === E.sec.res || c.at < until + t - .5) { beep(c.up ? [440, 587] : [587, 440], 'triangle', .12); cue(c.up ? 'Speed up' : 'Slow down', `${rpmOf(c.lane)} rpm`, COLORS[c.lane], 2600); } }
+    const own = E.song.sections[E.xi + 1], n = own ?? g.ride.songs[E.si + 1]?.sections[0], until = (own ? own.t0 : E.song.duration) - t; if (n && until < Math.max(6, E.delay + 3) && g.warned !== E.xi && E.xi >= 0) { g.warned = E.xi; if (n.res > E.sec.res) { beep([440, 440]); cue('Add resistance', `${RES[n.res]} in a few seconds${n.stand ? '. Get ready to stand' : ''}`, '#ffe14d', 3500); } }
+    // the banner means "change now": it comes early by the sensor's delay
+    const c = E.aim(), key = c?.soon ? Math.round(c.at) : c?.sprint ? 'sprint' + E.xi : null;
+    if (key != null && key !== g.told) { g.told = key; if (c.sprint) { beep([523, 784], 'square', .1); cue('Sprint now', `${E.sprint}+ rpm`, '#ffe14d', 2200); } else { beep(c.up ? [440, 587] : [587, 440], 'triangle', .14); cue(c.hold ? 'Hold steady' : c.up ? 'Speed up' : 'Slow down', `${rpmOf(c.lane)} rpm`, COLORS[c.lane], 2600); } }
     const left = E.song.duration - t; if (left < 20 && !g.next && E.si + 1 < g.ride.songs.length) { g.next = { i: E.si + 1, url: loadSong(E.si + 1) }; g.next.url.catch(() => { }); }
     if (audio.ended || left < .03) { E.update(E.song.duration, cad); if (E.si + 1 < g.ride.songs.length) playSong(E.si + 1); else return finish(true); }
     // stop when the pedals stop
@@ -214,8 +232,8 @@ function hud(g, cad) {
   const rv = g.rival && g.rival.timeline[Math.floor(E.rideTime / 5)]; if (rv != null) { const d = Math.round(E.score) - rv; txt('#ghost', `${d >= 0 ? '+' : '−'}${Math.abs(d).toLocaleString()} vs ${nameOf(g.rival)}`); } else txt('#ghost', '');
   txt('#cad', Math.round(cad));
   let label = 'Target', range = ''; const L = s.lanes.find(l => t < l.t1) ?? s.lanes.at(-1);
-  if (s.sprint && t < s.sprint.t1) { label = t < s.sprint.t0 ? `Sprint in ${Math.ceil(s.sprint.t0 - t)}` : 'Sprint'; range = `${E.sprint}+`; } else if (L) range = rpmOf(L.lane); else range = s.type === 'settle' ? 'Your pace' : 'Easy spin';
-  const c = E.coming(2); let tone = L ? COLORS[L.lane] : '#fff'; if (c?.lane != null) { label = c.up ? 'Speed up to' : 'Slow down to'; range = rpmOf(c.lane); tone = COLORS[c.lane]; }
+  if (s.sprint && t < s.sprint.t1) { label = t < s.sprint.t0 ? `Sprint in ${Math.max(1, Math.ceil(s.sprint.t0 - E.delay - t))}` : 'Sprint'; range = `${E.sprint}+`; } else if (L) range = rpmOf(L.lane); else range = s.type === 'settle' ? 'Your pace' : 'Easy spin';
+  const a = E.aim(); let tone = L ? COLORS[L.lane] : '#fff'; if (a?.sprint) { label = 'Sprint now'; range = `${E.sprint}+`; } else if (a?.soon) { label = a.hold ? 'Hold at' : a.up ? 'Speed up to' : 'Slow down to'; range = rpmOf(a.lane); tone = COLORS[a.lane]; }
   txt('#tLabel', label); txt('#tRange', range); $('#tRange').style.color = tone;
   txt('#resName', RES[s.res]); $('#pips').style.setProperty('--c', COLORS[[0, 1, 3, 4][s.res]]); [...$('#pips').children].forEach((p, i) => p.classList.toggle('on', i <= s.res));
   $('#stand').classList.toggle('on', s.stand && performance.now() > g.cueUntil); if (s.stand) txt('#stand span', `${Math.ceil(s.t1 - t)}s`);
