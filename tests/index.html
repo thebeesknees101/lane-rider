@@ -44,10 +44,23 @@ try {
   }
   ok(!Object.keys(bad).length, '180 rides follow every rule ' + JSON.stringify(bad)); log.push('      mix ' + JSON.stringify(mix));
   for (const k in holds) { const h = holds[k].sort((a, b) => a - b); log.push(`      ${k}: lane held for ${Math.round(h[h.length >> 1])} s typically, ${Math.round(h[Math.floor(h.length * .1)])} s at the short end`); } log.push('      lanes ' + JSON.stringify(lanesUsed));
-  // how fast the game notices a change: simulated crank, one Bluetooth message a second, 60 to 90 rpm over 2 s
-  const lagTest = (from, to) => { const lags = []; let over = 0; for (let ph = 0; ph < 20; ph++) { const d = new CrankDecoder(); let turns = ph / 20, revs = 0, ev = 0, seen = null, x = from; const cadAt = t => t < 20 ? from : t < 22 ? from + (to - from) * (t - 20) / 2 : to;
-    for (let ms = 0; ms < 30000; ms += 10) { const t = ms / 1000; turns += cadAt(t) / 6000; if (Math.floor(turns) > revs) { revs = Math.floor(turns); ev = Math.round(t * 1024); } if (ms % 1000 === (ph * 50) % 1000) d.push(msg(revs, ev), ms); const v = d.read(ms); x += (v - x) * .15; const mid = (from + to) / 2; if (t > 20 && seen === null && (to > from ? x > mid : x < mid)) seen = t - 21; if (t > 20) over = Math.max(over, to > from ? x - to : to - x); if (t > 10 && t < 20 && Math.abs(v - from) > 3) over = 99; } lags.push(seen); } return [lags.reduce((a, b) => a + b) / 20, over]; };
-  for (const [f, t] of [[60, 90], [90, 60], [70, 110], [50, 35]]) { const [l, o] = lagTest(f, t); ok(l < (t < 45 ? 1.8 : 1.5) && o < 12, `${f} to ${t} rpm: wheel follows ${l.toFixed(2)} s behind the pedals, overshoots ${o.toFixed(1)} rpm at most`); }
+  // From the moment your legs change pace: how long until the bike is in the new lane? Simulated crank and Bluetooth.
+  // `every` = seconds between messages, `hidden` = extra delay inside the sensor. Rider changes 12 rpm a second.
+  const mids = [37, 52, 67, 82, 105];
+  const reach = (Dec, Eng, from, to, every, hidden, early = 0) => { let sum = 0, steady = 0, back = 0; const N = 20;
+    for (let ph = 0; ph < N; ph++) {
+      const S = { start: 0, duration: 60, bpm: 1, notes: [], sections: [{ type: 'beats', res: 1, t0: 0, t1: 20, lanes: [{ t0: 0, t1: 20, lane: from }] }, { type: 'beats', res: 1, t0: 20, t1: 60, lanes: [{ t0: 20, t1: 60, lane: to }] }] };
+      const E = new Eng({ songs: [S], maxBase: 1, total: 60 }, { sprint: 110 }), d = new Dec(); E.startSong(0); let turns = ph / N, revs = 0, ev = 0, seen = null, x = E.pos(mids[from]); const q = [], a = mids[from], b = mids[to];
+      for (let ms = 0; ms < 40000; ms += 10) { const t = ms / 1000, go = 20 - early, c = t < go ? a : b > a ? Math.min(b, a + 12 * (t - go)) : Math.max(b, a - 12 * (t - go)); turns += c / 6000; if (Math.floor(turns) > revs) { revs = Math.floor(turns); ev = Math.round(t * 1024); }
+        if (ms % (every * 1000) === Math.round(ph / N * every * 100) * 10) q.push([ms + hidden * 1000, revs, ev]); while (q.length && q[0][0] <= ms) { const m = q.shift(); d.push(msg(m[1], m[2]), ms); }
+        const v = d.read(ms); E.update(t, v); x += (E.pos(E.view ?? v) - x) * .148; if (t > 12 && t < go) steady = Math.max(steady, Math.abs(v - a)); if (t > 20 && Math.floor(x) === to) seen ??= t - 20; else if (seen !== null && t < 32) back++; }
+      sum += seen ?? 20; } return [sum / N, steady, back / N / 100]; };
+  for (const [every, hidden, label] of [[1, 0, 'quick sensor'], [1, 1, 'sensor with 1 s hidden delay'], [2, .5, 'slow sensor, message every 2 s']]) { let n = 0, w = 0, st = 0, bk = 0; const pairs = [[1, 2], [2, 3], [3, 4], [3, 2], [2, 1]];
+    for (const [f, t] of pairs) { const B = reach(CrankDecoder, Engine, f, t, every, hidden); n += B[0] / 5; w += reach(CrankDecoder, Engine, f, t, every, hidden, 2)[0] / 5; st = Math.max(st, B[1]); bk = Math.max(bk, B[2]); }
+    ok(w < 1.3 && st < 4 && bk < 1.5, `${label}: bike is in the new lane ${w.toFixed(1)} s after it arrives if you start at the 2 s warning, ${n.toFixed(1)} s if you wait; steady pace wobbles ${st.toFixed(1)} rpm; out of lane afterwards ${bk.toFixed(2)} s at worst`); }
+  { // trust must be earned: a small twitch without following through gets the bike sent back
+    const S = { start: 0, duration: 60, bpm: 1, notes: [], sections: [{ type: 'beats', res: 1, t0: 0, t1: 20, lanes: [{ t0: 0, t1: 20, lane: 2 }] }, { type: 'beats', res: 1, t0: 20, t1: 60, lanes: [{ t0: 20, t1: 60, lane: 4 }] }] }, E = new Engine({ songs: [S], maxBase: 1 }, { sprint: 110 }); E.startSong(0); let on = 0; for (let t = 0; t < 40; t += .02) { E.update(t, t < 21 ? 67 : 73); if (t > 20 && E.view > 95) on += .02; } ok(on > 3.5 && on < 4.2, `half-hearted change is trusted for ${on.toFixed(1)} s only`);
+  }
   const E0 = new Engine({ songs: [], maxBase: 0 }, { sprint: 110 }); ok([37, 52, 67, 82, 105].every((c, i) => E0.inLane(c, i) && Math.floor(E0.pos(c)) === i), 'each cadence range puts the wheel in its own lane'); ok(Array.from({ length: 139 }, (_, i) => E0.pos(i + 1) >= E0.pos(i)).every(Boolean), 'wheel moves smoothly across the road');
   const a = buildRide(lib, 'hard', 9), b = buildRide(lib, 'hard', 9); ok(JSON.stringify(a) === JSON.stringify(b), 'same ride is identical for both riders');
 } catch (e) { ok(false, e.stack); }
