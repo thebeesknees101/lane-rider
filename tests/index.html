@@ -1,0 +1,48 @@
+<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex,nofollow"><title>Lane Rider tests</title><body style="font:16px system-ui;padding:20px"><h1>Lane Rider tests</h1><pre id="o">Running…</pre>
+<script type="module">
+import { TRACKS, render, SR } from '../js/demo.js'; import { analyze } from '../js/analysis.js'; import { buildRide, pickRandom, rng, GRACE, DIFF } from '../js/workout.js'; import { Engine } from '../js/engine.js'; import { CrankDecoder, Sensor } from '../js/sensor.js';
+const log = []; let fails = 0; const ok = (c, m) => { if (!c) fails++; log.push((c ? 'pass  ' : 'FAIL  ') + m); document.querySelector('#o').textContent = log.join('\n'); };
+try {
+  // sensor messages
+  const msg = (r, t) => { const v = new DataView(new ArrayBuffer(5)); v.setUint8(0, 2); v.setUint16(1, r & 65535, true); v.setUint16(3, t & 65535, true); return v; };
+  let d = new CrankDecoder(), now = 0, rev = 65530, tm = 65000; d.push(msg(rev, tm), 0); for (let i = 0; i < 20; i++) { now += 750; rev++; tm += 768; d.push(msg(rev, tm), now); }
+  ok(Math.abs(d.rpm - 80) < .1, `80 rpm decoded across counter rollover (${d.rpm.toFixed(1)})`); ok(d.read(now + 1000) === d.rpm, 'cadence holds between messages'); ok(d.read(now + 4000) === 0, 'cadence drops to 0 when pedals stop');
+  d = new CrankDecoder(); for (let i = 0; i < 9; i++) d.push(msg(5, 100), i * 1000); ok(d.rpm === 0, 'repeated messages while still read as 0');
+  const both = new DataView(new ArrayBuffer(11)); both.setUint8(0, 3); d = new CrankDecoder(); both.setUint16(7, 1, true); both.setUint16(9, 0, true); d.push(both, 0); both.setUint16(7, 2, true); both.setUint16(9, 1024, true); ok(d.push(both, 1000) === 60, 'speed+cadence messages read correctly');
+  const w = new DataView(new ArrayBuffer(7)); w.setUint8(0, 1); ok(d.push(w, 0) === null, 'speed-only messages are flagged');
+  // full fake Bluetooth device, including a dropout
+  const ch = new EventTarget(); ch.startNotifications = async () => { }; const dev = new EventTarget(); dev.name = 'BK9C fake'; let opens = 0; dev.gatt = { disconnect() { }, connect: async () => { opens++; return { getPrimaryService: async () => ({ getCharacteristic: async () => ch }) }; } };
+  Object.defineProperty(navigator, 'bluetooth', { configurable: true, value: { requestDevice: async () => dev } }); const sn = new Sensor(); await sn.connect();
+  const send = (r, t) => { ch.value = msg(r, t); ch.dispatchEvent(new Event('characteristicvaluechanged')); }; send(1, 0); send(2, 640); ok(sn.connected && Math.round(sn.cadence()) === 96, 'fake sensor connects and reads 96 rpm');
+  dev.dispatchEvent(new Event('gattserverdisconnected')); ok(sn.state === 'lost', 'dropout is noticed'); await new Promise(r => setTimeout(r, 50)); ok(sn.connected && opens === 2, 'reconnects by itself');
+  // beat finding against tracks whose beats are known exactly
+  const lib = [];
+  for (const t of TRACKS) {
+    const x = await render(t), t0 = performance.now(), a = await analyze(x, SR), ms = performance.now() - t0, spb = 60 / t.bpm;
+    const oct = [1, 2, .5].find(m => Math.abs(a.bpm / m - t.bpm) < 1), off = a.beats.map(b => { const q = b / (spb / (oct === 2 ? 2 : 1)); return (q - Math.round(q)) * spb; }), med = off.sort((p, q) => p - q)[off.length >> 1], within = off.filter(o => Math.abs(o) < .06).length / off.length;
+    ok(oct && within > .85, `${t.name}: ${t.bpm} BPM found as ${a.bpm}, ${Math.round(within * 100)}% of beats within 60 ms, median ${Math.round(med * 1000)} ms, ${Math.round(ms)} ms to analyse`);
+    ok(a.sections.every((s, i) => s.t1 - s.t0 > 8 && s.t1 - s.t0 < 50 && (!i || s.t0 === a.sections[i - 1].t1)), `${t.name}: ${a.sections.length} sections join up, energy ${a.sections.map(s => s.energy.toFixed(1)).join(' ')}`);
+    lib.push({ id: t.name, name: t.name, duration: a.duration, bpm: a.bpm, loudness: a.loudness, analysis: a });
+  }
+  // random picker
+  const r = rng(5), big = Array.from({ length: 30 }, (_, i) => ({ id: 's' + i, duration: 150 + r() * 150, bpm: 90 + i, loudness: -10 })), sum = ids => ids.reduce((a, i) => a + big.find(b => b.id === i).duration, 0);
+  for (const m of [20, 30, 45]) { const sets = Array.from({ length: 40 }, () => pickRandom(big, m * 60, r)); const worst = Math.max(...sets.map(s => Math.abs(sum(s) - m * 60))); ok(worst <= 60 && sets.every(s => new Set(s).size === s.length), `Random ${m} min: 40 tries, worst miss ${Math.round(worst)} s, no repeats`); ok(new Set(sets.map(s => [...s].sort().join())).size > 30, `Random ${m} min gives different sets`); }
+  ok(pickRandom(big.slice(0, 2), 2700, r).length === 2, 'small library uses every song');
+  // ride rules, over many rides
+  let bad = {}; const flag = (c, k) => { if (!c) bad[k] = (bad[k] || 0) + 1; }; let mix = {};
+  for (const diff of Object.keys(DIFF)) for (let seed = 0; seed < 60; seed++) {
+    const ids = pickRandom(lib, [1200, 1800][seed % 2], r), ride = buildRide(ids.map(i => lib.find(l => l.id === i)), diff, seed); let run = 0, types = new Set(), prev;
+    for (const s of ride.songs) { for (const x of s.sections) { types.add(x.type); mix[diff + ' ' + x.type] = (mix[diff + ' ' + x.type] || 0) + 1; flag(x.stand === (x.res >= 2), 'stand on heavy/max only'); flag(x.type !== 'climb' || x.res >= 2, 'climbs are heavy or max'); flag(!x.sprint || (x.res < 2 && x.sprint.t1 - x.sprint.t0 > 6), 'sprints are seated and long enough'); run = x.stand ? run + x.t1 - x.t0 : 0; flag(run < 60, 'standing under 60 s at a time'); const at = s.start + x.t0; flag(!(at < 60 || at > ride.total - 40) || !(x.res > 1 || x.sprint), 'warm-up and cool-down are gentle'); }
+      s.notes.forEach((n, i) => { const x = s.sections[n.s]; flag(n.t >= x.t0 + GRACE - .01 && n.t <= x.t1, 'beats sit inside their section'); if (i && s.notes[i - 1].s === n.s && s.notes[i - 1].lane !== n.lane) flag(n.t - s.notes[i - 1].t > 1.9, 'time to change lanes'); }); }
+    for (const k of ['beats', 'stream', 'breaker', 'climb', 'recover']) flag(types.has(k), 'every ride has ' + k); flag(ride.songs.some(s => s.sections.some(x => x.stand)), 'every ride has standing');
+    if (seed < 4) { // ride it
+      const go = f => { const E = new Engine(ride, { comfy: 80, sprint: 110 }); let c = 80; ride.songs.forEach((s, i) => { E.startSong(i); for (let t = 0; t <= s.duration; t += 1 / 30) { c = f(E, c, t); E.update(t, c); } }); return E.result(); };
+      const good = go((E, c, t) => { const s = E.sec; let w = E.comfy; if (s?.sprint && t < s.sprint.t1) w = 112; else if (s?.lanes.length) w = E.laneRange((s.lanes.find(l => t + .8 < l.t1) ?? s.lanes.at(-1)).lane)[0] + 4; return c + Math.max(-14 / 30, Math.min(14 / 30, w - c)); }), lazy = go(() => 80), none = go(() => 0);
+      flag(good.stars === 5, 'a strong rider earns 5 stars'); flag(lazy.stars <= 2, 'one constant pace earns 2 stars or fewer'); flag(none.score === 0, 'not pedalling scores 0'); if (!seed) log.push(`      ${diff}: strong ${Math.round(good.accuracy * 100)}%, constant ${Math.round(lazy.accuracy * 100)}%, standing ${good.stood}s of ${good.time}s, sprints ${good.sprintsWon}/${good.sprints}`);
+    }
+  }
+  ok(!Object.keys(bad).length, '180 rides follow every rule ' + JSON.stringify(bad)); log.push('      mix ' + JSON.stringify(mix));
+  const a = buildRide(lib, 'hard', 9), b = buildRide(lib, 'hard', 9); ok(JSON.stringify(a) === JSON.stringify(b), 'same ride is identical for both riders');
+} catch (e) { ok(false, e.stack); }
+log.push(fails ? `\n${fails} FAILED` : '\nALL PASSED'); document.querySelector('#o').textContent = log.join('\n');
+</script>
