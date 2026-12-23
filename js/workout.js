@@ -1,8 +1,8 @@
 // Song picking and ride planning. Pure functions, so the same seed always gives the same ride.
 export const RES = ['Easy', 'Medium', 'Heavy', 'Max'];
-export const GRACE = 4;          // seconds to turn the knob / settle before anything is scored
+export const GRACE = 5;          // seconds to turn the knob / settle before anything is scored
 export const LANES = 5;
-export const SHIFT = 3.5;        // seconds to reach a new lane before its beats count
+export const SHIFT = 4.5;        // seconds to reach a new lane before its beats count
 export const DIFF = {
   easy:   { label: 'Easy',   hardAt: .72, gap: 130, budget: 40, seg: 26, top: 3, sprint: 12, maxEvery: 4 },
   medium: { label: 'Medium', hardAt: .56, gap: 95,  budget: 65, seg: 20, top: 4, sprint: 16, maxEvery: 3 },
@@ -78,7 +78,7 @@ export function buildRide(songs, difficulty, seed) {
       while (t < s.t1 - .01) {
         let e = s.type === 'stream' ? s.t1 : an.beats.find(b => b >= t + (lane === 4 ? 14 : D.seg)) ?? s.t1; if (s.t1 - e < (lane === 4 ? 6 : D.seg * .6)) e = s.t1;
         s.lanes.push({ t0: t, t1: e, lane });
-        const from = t + (t === s.t0 ? GRACE : SHIFT), to = Math.min(e - .05, an.duration - 1);
+        const from = t + (t === s.t0 ? GRACE : SHIFT), to = Math.min(e - 1.5, an.duration - 1); // clear road just before a change, so you can start early
         if (s.type === 'stream') s.stream = { t0: from, t1: to };
         else an.beats.forEach((b, i) => { if (b >= from && b < to && i % stride === 0) notes.push({ t: b, lane, s: si }); });
         t = e; if (t >= s.t1 - .01) break;
@@ -91,6 +91,6 @@ export function buildRide(songs, difficulty, seed) {
   }
   let maxBase = 0;
   for (const s of out) { maxBase += s.notes.length * PTS.note; for (const x of s.sections) { if (x.stream) maxBase += (x.stream.t1 - x.stream.t0) * PTS.stream; if (x.sprint) maxBase += PTS.breaker; } }
-  return { songs: out, total, difficulty, seed, maxBase, key: ['v2', difficulty, seed, ...songs.map(s => s.id)].join('|') };
+  return { songs: out, total, difficulty, seed, maxBase, key: ['v3', difficulty, seed, ...songs.map(s => s.id)].join('|') };
 }
 export const PTS = { note: 100, stream: 200, breaker: 3000 };

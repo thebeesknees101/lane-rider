@@ -72,14 +72,14 @@ function editProfile(p) {
 }
 function sensorDialog(err = '') {
   const live = el('b', { className: 'num', style: 'font-size:64px;line-height:1.1;display:block' }, '0'), go = all => async () => { try { await sensor.connect(all); sensorDialog(); } catch (e) { sensorDialog(e.name === 'NotFoundError' ? 'No sensor chosen. Spin the pedals to wake it, then try again.' : e.message); } };
-  const btns = el('div', { className: 'stack' });
+  const rate = el('p', { className: 'note num' }), btns = el('div', { className: 'stack' });
   if (sensor.connected) btns.append(el('button', { className: 'btn', onclick: () => { sensor.useSim(); sensorDialog(); } }, 'Disconnect'));
   else if (sensor.supported) btns.append(el('button', { className: 'btn accent', onclick: go(false) }, 'Find my sensor'), el('button', { className: 'btn', onclick: go(true) }, 'Show all Bluetooth devices'));
   btns.append(el('button', { className: 'btn', onclick: () => $('#dlg').close() }, 'Done'));
-  dialog(el('h2', {}, 'Cadence sensor'), sensor.connected ? el('div', {}, live, el('p', { className: 'note' }, sensor.msg || `rpm from ${sensor.name}. Pedal to check it.`)) :
+  dialog(el('h2', {}, 'Cadence sensor'), sensor.connected ? el('div', {}, live, el('p', { className: 'note' }, sensor.msg || `rpm from ${sensor.name}. Pedal to check it.`), rate) :
     el('p', { className: 'note' }, sensor.supported ? 'Spin the pedals to wake the sensor. Close any other app that is using it. Until it’s connected, rides use a practice slider.' : 'This browser can’t use Bluetooth sensors. Open this page in Bluefy to connect. You can still ride with the practice slider.'),
     err ? el('p', { className: 'note bad' }, err) : null, btns);
-  const loop = () => { if (!live.isConnected || !$('#dlg').open) return; txt(live, Math.round(sensor.cadence())); setTimeout(loop, 200); }; loop();
+  const loop = () => { if (!live.isConnected || !$('#dlg').open) return; txt(live, Math.round(sensor.cadence())); txt(rate, sensor.dec.rpm > 0 ? `New reading about every ${sensor.dec.every.toFixed(1)} seconds` : ''); setTimeout(loop, 200); }; loop();
 }
 
 /* ---------- songs ---------- */
@@ -151,7 +151,7 @@ async function playSong(i) {
   const g = G; g.mode = 'load';
   try {
     const url = g.next?.i === i ? await g.next.url : await loadSong(i); if (G !== g) return URL.revokeObjectURL(url);
-    if (g.url) URL.revokeObjectURL(g.url); g.url = url; g.next = null; g.E.startSong(i); audio.src = url; audio.playbackRate = SPEED; g.clock = 0; g.warned = -1;
+    if (g.url) URL.revokeObjectURL(g.url); g.url = url; g.next = null; g.E.startSong(i); audio.src = url; audio.playbackRate = SPEED; g.clock = 0; g.warned = -1; g.told = -9;
     if (g.hold) { g.hold = false; g.mode = 'play'; return pause('Paused', 'Take your time.'); }
     g.mode = 'play'; await resume();
   } catch (e) { if (G === g) { pause('Can’t play this song', e.message); } }
@@ -167,6 +167,7 @@ function pause(title = 'Paused', body = '', auto = false) {
 }
 function overlay(title, body, btns) { const c = $('#over .card'); txt(c.querySelector('h2'), title); txt(c.querySelector('p'), body); c.querySelector('.stack').replaceChildren(...btns.map(([l, k, f]) => el('button', { className: 'btn ' + k, onclick: f }, l))); $('#over').classList.remove('hide'); }
 function cue(title, sub, color = '#fff', ms = 3000) { const c = $('#cue'); txt(c.children[0], title); txt(c.children[1], sub); c.style.setProperty('--c', color); c.classList.add('on'); G.cueUntil = performance.now() + ms / SPEED; }
+const rpmOf = l => l === 4 ? '100+' : BANDS[l].join('–');
 const NAMES = { settle: ['Find your rhythm', 'Pedal at a pace you could hold all day'], beats: ['Beats', 'Match the glowing lane'], stream: ['Stream', 'Hold one steady pace'], breaker: ['Breaker', 'Get ready to sprint'], climb: ['Climb', 'Slow and strong'], recover: ['Recover', 'Ease off and breathe'] };
 
 function announce(s, was) {
@@ -195,6 +196,8 @@ function frame(now) {
     }
     // resistance warning before a change
     const own = E.song.sections[E.xi + 1], n = own ?? g.ride.songs[E.si + 1]?.sections[0], until = (own ? own.t0 : E.song.duration) - t; if (n && until < 6 && g.warned !== E.xi && E.xi >= 0) { g.warned = E.xi; if (n.res > E.sec.res) { beep([440, 440]); cue('Add resistance', `${RES[n.res]} in a few seconds${n.stand ? '. Get ready to stand' : ''}`, '#ffe14d', 3500); } }
+    // tell riders about a new lane early, because the sensor needs time to catch up
+    const c = E.coming(4); if (c && c.lane != null && !c.first && Math.abs(c.at - (g.told ?? -9)) > .5) { g.told = c.at; if (n?.res === E.sec.res || c.at < until + t - .5) { beep(c.up ? [440, 587] : [587, 440], 'triangle', .12); cue(c.up ? 'Speed up' : 'Slow down', `${rpmOf(c.lane)} rpm`, COLORS[c.lane], 2600); } }
     const left = E.song.duration - t; if (left < 20 && !g.next && E.si + 1 < g.ride.songs.length) { g.next = { i: E.si + 1, url: loadSong(E.si + 1) }; g.next.url.catch(() => { }); }
     if (audio.ended || left < .03) { E.update(E.song.duration, cad); if (E.si + 1 < g.ride.songs.length) playSong(E.si + 1); else return finish(true); }
     // stop when the pedals stop
@@ -211,8 +214,9 @@ function hud(g, cad) {
   const rv = g.rival && g.rival.timeline[Math.floor(E.rideTime / 5)]; if (rv != null) { const d = Math.round(E.score) - rv; txt('#ghost', `${d >= 0 ? '+' : '−'}${Math.abs(d).toLocaleString()} vs ${nameOf(g.rival)}`); } else txt('#ghost', '');
   txt('#cad', Math.round(cad));
   let label = 'Target', range = ''; const L = s.lanes.find(l => t < l.t1) ?? s.lanes.at(-1);
-  if (s.sprint && t < s.sprint.t1) { label = t < s.sprint.t0 ? `Sprint in ${Math.ceil(s.sprint.t0 - t)}` : 'Sprint'; range = `${E.sprint}+`; } else if (L) range = L.lane === 4 ? '100+' : BANDS[L.lane].join('–'); else range = s.type === 'settle' ? 'Your pace' : 'Easy spin';
-  txt('#tLabel', label); txt('#tRange', range); $('#tRange').style.color = L ? COLORS[L.lane] : '#fff';
+  if (s.sprint && t < s.sprint.t1) { label = t < s.sprint.t0 ? `Sprint in ${Math.ceil(s.sprint.t0 - t)}` : 'Sprint'; range = `${E.sprint}+`; } else if (L) range = rpmOf(L.lane); else range = s.type === 'settle' ? 'Your pace' : 'Easy spin';
+  const c = E.coming(2); let tone = L ? COLORS[L.lane] : '#fff'; if (c?.lane != null) { label = c.up ? 'Speed up to' : 'Slow down to'; range = rpmOf(c.lane); tone = COLORS[c.lane]; }
+  txt('#tLabel', label); txt('#tRange', range); $('#tRange').style.color = tone;
   txt('#resName', RES[s.res]); $('#pips').style.setProperty('--c', COLORS[[0, 1, 3, 4][s.res]]); [...$('#pips').children].forEach((p, i) => p.classList.toggle('on', i <= s.res));
   $('#stand').classList.toggle('on', s.stand && performance.now() > g.cueUntil); if (s.stand) txt('#stand span', `${Math.ceil(s.t1 - t)}s`);
   const m = s.sprint && t >= s.sprint.t0 && t < s.sprint.t1; $('#meter').classList.toggle('on', !!m && performance.now() > g.cueUntil); if (m) { $('#meter i').style.transform = `scaleX(${E.fill})`; txt('#meter b', E.fill >= 1 ? 'Broken!' : `Sprint! ${Math.round(E.fill * 100)}%`); }
