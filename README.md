@@ -11,6 +11,7 @@ A neon cadence game for a stationary bike. Everything is plain HTML and JavaScri
 | File | What it does |
 |---|---|
 | js/sensor.js | Bluetooth cadence sensor and simulator |
+| js/delay.js | Measures how far the sensor runs behind |
 | js/analysis.js | Finds tempo, beats and energy in a song |
 | js/workout.js | Random song picker and ride planner (difficulty settings are at the top) |
 | js/engine.js | Lanes and scoring |
