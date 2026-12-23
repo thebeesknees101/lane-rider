@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="robots" content="noindex,nofollow">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0a0719">
+<title>Lane Rider</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230a0719'/><circle cx='16' cy='16' r='9' fill='none' stroke='%23ff45a6' stroke-width='4'/></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="menu">
+  <header><h1>Lane Rider</h1><button id="sensorBtn" class="chip"></button></header>
+  <nav role="tablist"><button data-tab="ride" role="tab">Ride</button><button data-tab="songs" role="tab">Songs</button><button data-tab="scores" role="tab">Scores</button></nav>
+
+  <section id="tab-ride" class="tab">
+    <div class="field"><h2>Who’s riding</h2><div id="profiles" class="profiles"></div></div>
+    <div class="field"><h2>Ride length</h2><div class="seg" id="lengths"></div></div>
+    <div class="field"><h2>Difficulty</h2><div class="seg" id="diffs"></div></div>
+    <div class="field">
+      <div class="row"><h2>Songs</h2><span id="setTotal" class="num"></span></div>
+      <div class="two"><button id="random" class="btn accent"></button><button id="choose" class="btn">Choose songs</button></div>
+      <ol id="setlist"></ol><p id="setNote" class="note"></p>
+    </div>
+    <div class="dock"><button id="start" class="btn go">Start ride</button></div>
+  </section>
+
+  <section id="tab-songs" class="tab">
+    <div class="two"><label class="btn accent" for="files">Add audio files</label><button id="demo" class="btn"></button></div>
+    <input id="files" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac" multiple class="hide">
+    <p id="importNote" class="note" role="status"></p>
+    <div class="row"><h2 id="songCount"></h2><span class="num" id="pickTotal"></span></div>
+    <ul id="songs"></ul>
+    <div class="dock" id="pickDock"><button id="donePicking" class="btn go">Use these songs</button></div>
+  </section>
+
+  <section id="tab-scores" class="tab"><div id="scores"></div></section>
+</main>
+
+<div id="game" class="hide">
+  <canvas id="road"></canvas>
+  <div class="hud top">
+    <div class="bar"><i id="prog"></i></div>
+    <div class="row"><div><b id="left" class="num big"></b><span id="track"></span></div><button id="pause" class="icon" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M7 5h3v14H7zM14 5h3v14h-3z"/></svg></button></div>
+    <div class="row"><div><b id="score" class="num big"></b><span id="ghost"></span></div><div class="right"><b id="mult" class="num big"></b><span id="combo"></span></div></div>
+  </div>
+  <div id="cue" role="status" aria-live="assertive"><strong></strong><span></span></div>
+  <div id="stand"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="19" cy="4.5" r="3"/><path d="M18 9l-5 7 5 4-2 8M18 9l3 5h5M13 28h8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><b>Stand &amp; pedal</b><span class="num"></span></div>
+  <div id="meter"><i></i><b>Sprint!</b></div>
+  <div class="hud bottom">
+    <div class="read"><div><b id="cad" class="num"></b><span>rpm</span></div><div class="target"><span id="tLabel"></span><b id="tRange" class="num"></b></div>
+    <div class="res"><span>Resistance</span><b id="resName"></b><div id="pips"><i></i><i></i><i></i><i></i></div></div></div>
+    <label id="simBox"><span>Practice cadence</span><input id="sim" type="range" min="0" max="130" value="80"></label>
+  </div>
+  <div id="over" class="hide"><div class="card"><h2></h2><p></p><div class="stack"></div></div></div>
+</div>
+
+<div id="results" class="hide"></div>
+<dialog id="dlg"></dialog>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
